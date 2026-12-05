@@ -2603,7 +2603,16 @@ function bindPad(el, down, up){
     el.addEventListener('touchcancel', release);
   }
 }
-bindPad(document.getElementById('thr'), ()=> input.thrTarget=1, ()=> input.thrTarget=0);
+bindPad(document.getElementById('thr'), ()=>{
+  // touching the gas pedal means you are driving yourself now
+  if(autoThrottle){
+    autoThrottle = false; saveSettings();
+    const ab = document.getElementById('autoBtn');
+    if(ab) ab.classList.remove('on');
+    toast('Manual accelerator');
+  }
+  input.thrTarget = 1;
+}, ()=> input.thrTarget=0);
 bindPad(document.getElementById('brk'), ()=> input.brkTarget=1, ()=> input.brkTarget=0);
 bindPad(document.getElementById('left'), ()=> input.steer=-1, ()=> input.steer=0);
 bindPad(document.getElementById('right'),()=> input.steer= 1, ()=> input.steer=0);
