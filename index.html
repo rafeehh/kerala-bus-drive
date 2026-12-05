@@ -24,9 +24,37 @@
   .pad.act{background:rgba(255,214,64,.85);color:#20180a;transform:scale(.94);
     border-color:#fff;text-shadow:none}
 
-  #steer{position:absolute;left:12px;bottom:calc(16px + env(safe-area-inset-bottom));display:flex;gap:14px}
-  #steer .pad{width:clamp(84px,13.5vmin,124px);height:clamp(84px,13.5vmin,124px);
-    font-size:clamp(30px,5.6vmin,46px)}
+  #steer{position:absolute;left:clamp(10px,2vmin,20px);bottom:calc(14px + env(safe-area-inset-bottom));
+    z-index:12;touch-action:none}
+  #wheel{position:relative;width:clamp(148px,25vmin,214px);height:clamp(148px,25vmin,214px);
+    border-radius:50%;touch-action:none;cursor:grab;pointer-events:auto;
+    background:radial-gradient(circle at 38% 30%, rgba(255,255,255,.16), rgba(10,26,20,.5) 62%);
+    box-shadow:0 12px 28px rgba(0,0,0,.5), inset 0 0 0 3px rgba(255,255,255,.22);
+    backdrop-filter:blur(6px)}
+  #wheel:active{cursor:grabbing}
+  #wheelSpin{position:absolute;inset:clamp(8px,1.7vmin,14px);border-radius:50%;will-change:transform}
+  #wheelSpin .rim{position:absolute;inset:0;border-radius:50%;
+    border:clamp(10px,1.9vmin,15px) solid #15181b;
+    box-shadow:inset 0 3px 9px rgba(255,255,255,.13), 0 3px 8px rgba(0,0,0,.55)}
+  #wheelSpin .spoke{position:absolute;left:10%;right:10%;top:calc(50% - clamp(4px,.8vmin,6px));
+    height:clamp(8px,1.5vmin,12px);border-radius:6px;
+    background:linear-gradient(#2b2f34,#111417);box-shadow:0 1px 3px rgba(0,0,0,.5)}
+  #wheelSpin .spoke.b{transform:rotate(58deg)}
+  #wheelSpin .spoke.c{transform:rotate(-58deg)}
+  #wheelSpin .hub{position:absolute;left:50%;top:50%;width:40%;height:40%;
+    transform:translate(-50%,-50%);border-radius:50%;
+    background:radial-gradient(circle at 40% 35%, #3b4046, #131619 70%);
+    box-shadow:0 3px 8px rgba(0,0,0,.7)}
+  #horn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:36%;height:36%;border-radius:50%;z-index:3;touch-action:none;
+    background:radial-gradient(circle at 38% 32%, #ffe98a, #e0a618 62%, #8d5d06);
+    color:#2a1c00;border:2px solid rgba(255,255,255,.55);
+    font-size:clamp(9px,1.7vmin,13px);font-weight:900;letter-spacing:.08em;
+    box-shadow:0 5px 14px rgba(0,0,0,.55)}
+  #horn.act{transform:translate(-50%,-50%) scale(.94);filter:brightness(1.18)}
+  #horn.act::after{content:'';position:absolute;inset:-8px;border-radius:50%;
+    border:2px solid rgba(255,226,122,.75);animation:honk .5s ease-out infinite}
+  @keyframes honk{0%{transform:scale(.9);opacity:.9}100%{transform:scale(1.35);opacity:0}}
 
   #pedals{position:absolute;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));
     display:flex;gap:12px;align-items:flex-end;z-index:12}
@@ -167,11 +195,20 @@
   </div>
 
   <div id="steer">
-    <button class="pad" id="left">&#9664;</button>
-    <button class="pad" id="right">&#9654;</button>
+    <div id="wheel" role="slider" aria-label="Steering wheel — drag to steer"
+         aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0">
+      <div id="wheelSpin">
+        <div class="rim"></div>
+        <div class="spoke"></div>
+        <div class="spoke b"></div>
+        <div class="spoke c"></div>
+        <div class="hub"></div>
+      </div>
+      <button id="horn" aria-label="Horn">HORN</button>
+    </div>
   </div>
 
-  <div id="hintSteer">hold GAS to go · ◀ ▶ to steer · BRAKE to stop</div>
+  <div id="hintSteer">drag the wheel to steer · hold GAS to go · tap HORN</div>
 
   <div id="pedals">
     <button class="ped" id="brk" aria-label="Brake pedal">
@@ -2277,9 +2314,16 @@ try{
 function saveSettings(){
   try{ localStorage.setItem('kbd-settings', JSON.stringify({auto:autoThrottle, sens:steerSens, tilt:tiltOn})); }catch(_){}
 }
+// tilt steering is measured against the angle the tablet was held at when it was
+// switched on, so a slightly tilted hand does not make the bus pull to one side
+let tiltBase = null;
 addEventListener('deviceorientation', (e)=>{
-  if(!tiltOn || e.gamma==null) return;
-  tiltSteer = Math.max(-1, Math.min(1, e.gamma/26));
+  if(!tiltOn || e.gamma==null){ return; }
+  if(tiltBase === null) tiltBase = e.gamma;
+  const g = e.gamma - tiltBase;
+  const DEAD = 5;                       // small wobble near level is ignored
+  if(Math.abs(g) < DEAD){ tiltSteer = 0; return; }
+  tiltSteer = Math.max(-1, Math.min(1, (g - Math.sign(g)*DEAD) / 22));
 });
 
 function lateralOf(pos){
@@ -2341,7 +2385,7 @@ function updateDrive(dt){
   steer += (target - steer) * Math.min(1, dt*7);
   const steerAngle = steer * 0.44 / (1 + Math.abs(speed)*0.055);
   const yawRate = (speed/6.6) * Math.tan(steerAngle);
-  heading += yawRate*dt;
+  heading -= yawRate*dt;   // positive steer = right, matching the wheel and arrow keys
   if(!Number.isFinite(heading)) heading = 0;
 
   // move
@@ -2614,8 +2658,57 @@ bindPad(document.getElementById('thr'), ()=>{
   input.thrTarget = 1;
 }, ()=> input.thrTarget=0);
 bindPad(document.getElementById('brk'), ()=> input.brkTarget=1, ()=> input.brkTarget=0);
-bindPad(document.getElementById('left'), ()=> input.steer=-1, ()=> input.steer=0);
-bindPad(document.getElementById('right'),()=> input.steer= 1, ()=> input.steer=0);
+/* ---- steering wheel: drag around it to steer, centre button is the horn ---- */
+const wheelEl = document.getElementById('wheel');
+const wheelSpinEl = document.getElementById('wheelSpin');
+const hornEl = document.getElementById('horn');
+let wheelDrag = null;
+
+function wheelAngle(e){
+  const r = wheelEl.getBoundingClientRect();
+  return Math.atan2(e.clientY - (r.top + r.height/2), e.clientX - (r.left + r.width/2));
+}
+wheelEl.addEventListener('pointerdown', (e)=>{
+  if(e.target === hornEl) return;              // the horn handles its own press
+  e.preventDefault();
+  wheelDrag = {id:e.pointerId, last:wheelAngle(e), rot:0};
+  try{ wheelEl.setPointerCapture(e.pointerId); }catch(_){}
+});
+wheelEl.addEventListener('pointermove', (e)=>{
+  if(!wheelDrag || e.pointerId !== wheelDrag.id) return;
+  const a = wheelAngle(e);
+  let d = a - wheelDrag.last;
+  if(d >  Math.PI) d -= Math.PI*2;
+  if(d < -Math.PI) d += Math.PI*2;
+  wheelDrag.last = a;
+  wheelDrag.rot += d;
+  const LOCK = Math.PI*0.62;                   // about 110° each way
+  input.steer = Math.max(-1, Math.min(1, wheelDrag.rot / LOCK));
+});
+function endWheel(e){
+  if(!wheelDrag) return;
+  if(e && e.pointerId !== wheelDrag.id) return;
+  wheelDrag = null;
+  input.steer = 0;                             // always spring back to straight
+}
+wheelEl.addEventListener('pointerup', endWheel);
+wheelEl.addEventListener('pointercancel', endWheel);
+wheelEl.addEventListener('lostpointercapture', endWheel);
+
+let hornOn = false;
+function setHorn(on){
+  if(on === hornOn) return;
+  hornOn = on;
+  hornEl.classList.toggle('act', on);
+  Music.horn(on);
+}
+hornEl.addEventListener('pointerdown', (e)=>{
+  e.preventDefault(); e.stopPropagation();
+  try{ hornEl.setPointerCapture(e.pointerId); }catch(_){}
+  setHorn(true);
+});
+['pointerup','pointercancel','lostpointercapture'].forEach(ev=>
+  hornEl.addEventListener(ev, ()=> setHorn(false)));
 
 document.querySelectorAll('#gears .g').forEach(b=>{
   b.addEventListener('click', ()=>{
@@ -2649,6 +2742,7 @@ addEventListener('keydown', e=>{
   if(k==='arrowleft'||k==='a') input.steer=-1;
   if(k==='arrowright'||k==='d') input.steer=1;
   if(k==='v') camBtn.click();
+  if(k==='h') setHorn(true);
   if(k==='d'||k==='n'||k==='r'){ /* handled below when not steering */ }
   if(k==='1'){ GEAR='D'; gearEl.textContent='D'; document.querySelectorAll('#gears .g').forEach(x=>x.classList.toggle('on', x.dataset.g==='D')); }
   if(k==='2'){ GEAR='N'; gearEl.textContent='N'; document.querySelectorAll('#gears .g').forEach(x=>x.classList.toggle('on', x.dataset.g==='N')); }
@@ -2659,7 +2753,18 @@ addEventListener('keyup', e=>{
   if(k==='arrowup'||k==='w') input.thrTarget=0;
   if(k==='arrowdown'||k==='s') input.brkTarget=0;
   if(k==='arrowleft'||k==='a'||k==='arrowright'||k==='d') input.steer=0;
+  if(k==='h') setHorn(false);
 });
+
+// never leave a control stuck on if the finger slides off the screen or the app hides
+function releaseControls(){
+  if(wheelDrag){ wheelDrag = null; input.steer = 0; }
+  input.thrTarget = 0; input.brkTarget = 0;
+  setHorn(false);
+}
+addEventListener('blur', releaseControls);
+addEventListener('pointercancel', releaseControls);
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden) releaseControls(); });
 
 /* ============================ trip, districts, music, passengers ============================ */
 let pax = 0, cash = 0, odo = 0, curDistrict = -1;
@@ -2723,7 +2828,8 @@ tiltBtn.addEventListener('click', async ()=>{
     }catch(_){}
   }
   tiltOn = !tiltOn; saveSettings(); tiltBtn.classList.toggle('on', tiltOn);
-  toast(tiltOn ? 'Tilt the tablet to steer' : 'Tilt steering off');
+  tiltBase = null; tiltSteer = null;   // re-learn "level" from how it is held now
+  toast(tiltOn ? 'Hold the tablet level, then tilt to steer' : 'Tilt steering off');
 });
 document.getElementById('sens').addEventListener('input', (e)=>{
   steerSens = +e.target.value / 100;
@@ -2894,6 +3000,32 @@ const Music = (()=>{
     if(master) master.gain.value = vol * 0.9;
     if(audioEl) audioEl.volume = Math.min(1, vol * 1.3);
   }
+  // bus horn: two-tone, held for as long as the centre of the wheel is pressed
+  let hornNodes = null;
+  function horn(on){
+    if(!ensure()) return;
+    if(ctx.state === 'suspended') ctx.resume().catch(()=>{});
+    if(on){
+      if(hornNodes) return;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, ctx.currentTime);
+      g.gain.linearRampToValueAtTime(0.16, ctx.currentTime + 0.025);
+      const f = ctx.createBiquadFilter(); f.type='lowpass'; f.frequency.value = 1500;
+      const a = ctx.createOscillator(), b = ctx.createOscillator();
+      a.type = b.type = 'sawtooth';
+      a.frequency.value = 392; b.frequency.value = 494; b.detune.value = 4;
+      a.connect(f); b.connect(f); f.connect(g); g.connect(ctx.destination);
+      a.start(); b.start();
+      hornNodes = {a, b, g};
+    }else if(hornNodes){
+      const {a, b, g} = hornNodes;
+      hornNodes = null;
+      g.gain.cancelScheduledValues(ctx.currentTime);
+      g.gain.setValueAtTime(g.gain.value, ctx.currentTime);
+      g.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + 0.09);
+      setTimeout(()=>{ try{ a.stop(); b.stop(); }catch(_){} }, 200);
+    }
+  }
 
   playEl.addEventListener('click', ()=> playing ? pause() : play());
   document.getElementById('mNext').addEventListener('click', next);
@@ -2907,7 +3039,7 @@ const Music = (()=>{
   let armed = true;
   addEventListener('pointerdown', ()=>{ if(armed){ armed = false; if(!playing) startSynth(); } }, {once:true});
 
-  return { play, pause, next, prev, addFiles, setVolume, engine,
+  return { play, pause, next, prev, addFiles, setVolume, engine, horn,
            get playing(){ return playing; } };
 })();
 
@@ -3019,6 +3151,8 @@ function frame(){
   brkNum.textContent = Math.round(input.brk*100) + '%';
   thrEl.classList.toggle('act', input.thr > 0.02);
   brkEl.classList.toggle('act', input.brk > 0.02);
+  wheelSpinEl.style.transform = 'rotate(' + (steer * 110).toFixed(2) + 'deg)';
+  wheelEl.setAttribute('aria-valuenow', steer.toFixed(2));
 
   // route progress, passengers, tolls, engine sound
   odo += Math.abs(speed)*dt;
