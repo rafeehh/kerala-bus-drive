@@ -513,7 +513,7 @@ const elevAt = (t)=>{
   }
   h *= 36;
   h += 1.0*Math.sin(t*TAU*2 + 0.6) + 0.7*Math.sin(t*TAU*5 + 1.7);
-  return h;
+  return Math.max(0.12, h);   // never sink the road under the ground
 };
 const pts = [], tans = [];
 for(let i=0;i<S;i++){
@@ -592,6 +592,37 @@ const headingAt = (i)=>{
 const zoneOf = (t)=> t < 0.27 ? 'town' : t < 0.45 ? 'water' : t < 0.76 ? 'hills' : 'paddy';
 const idxOf  = (t)=> Math.floor(((t%1)+1)%1 * S);
 const inZone = (t, name)=> zoneOf(((t%1)+1)%1) === name;
+
+/* ---- river along the road, in paddy country (left side) ---- */
+const RIVER = { t0: 0.770, t1: 0.998, half: 6.2 };
+const riverLatAt = (t)=>{
+  t = ((t%1)+1)%1;
+  if(t < RIVER.t0 || t > RIVER.t1) return null;
+  const u = (t - RIVER.t0)/(RIVER.t1 - RIVER.t0);
+  const edge = Math.min(1, u/0.04, (1-u)/0.04);
+  return -(18 + 10*edge + 5*Math.sin(u*Math.PI*3)*edge);
+};
+const inRiver = (t, lat, pad=0)=>{
+  const c = riverLatAt(t);
+  return c !== null && Math.abs(lat - c) < RIVER.half + 3 + pad;
+};
+/* ---- muddy off-road trail (right side, same paddy tract) ---- */
+const TRAIL = { t0: 0.800, t1: 0.940, half: 4.2 };
+const trailLatAt = (t)=>{
+  t = ((t%1)+1)%1;
+  if(t < TRAIL.t0 || t > TRAIL.t1) return null;
+  const u = (t - TRAIL.t0)/(TRAIL.t1 - TRAIL.t0);
+  const s = Math.sin(u*Math.PI);
+  return 9.5 + 25*Math.pow(s, 0.8) + 2.0*Math.sin(u*Math.PI*5)*s;
+};
+const inTrail = (t, lat, pad=0)=>{
+  const c = trailLatAt(t);
+  return c !== null && Math.abs(lat - c) < TRAIL.half + 2 + pad;
+};
+const onTrail = (t, lat)=>{
+  const c = trailLatAt(t);
+  return c !== null && Math.abs(lat - c) < TRAIL.half - 1.2;
+};
 
 /* ============================ hills + tea ============================ */
 const hills = [];
@@ -716,6 +747,7 @@ const palmG = palmGeo();
     for(const sgn of [-1,1]){
       if(Math.random()>0.55) continue;
       const lat = sgn*rnd(11,42);
+      if(inRiver(t, lat, 1) || inTrail(t, lat, 1)) continue;
       const p = roadPoint(i, lat, 0);
       o.position.copy(p);
       o.rotation.set(rnd(-0.05,0.05), rnd(0,TAU), rnd(-0.06,0.06));
@@ -750,7 +782,9 @@ const bananaG = (()=>{
     if(inZone(t,'hills')||inZone(t,'water')) continue;
     for(const sgn of [-1,1]){
       if(Math.random()>0.5) continue;
-      const p = roadPoint(i, sgn*rnd(9,30), 0);
+      const lat = sgn*rnd(9,30);
+      if(inRiver(t, lat, 1) || inTrail(t, lat, 1)) continue;
+      const p = roadPoint(i, lat, 0);
       o.position.copy(p);
       o.rotation.set(0, rnd(0,TAU), 0);
       o.scale.setScalar(rnd(0.8,1.4));
@@ -783,10 +817,13 @@ const tuftG = (()=>{
 {
   const list=[], o=new THREE.Object3D();
   for(let i=0;i<S;i+=2){
-    if(inZone(i/S,'water')) continue;
+    const t=i/S;
+    if(inZone(t,'water')) continue;
     for(const sgn of [-1,1]){
       if(Math.random()>0.7) continue;
-      const p = roadPoint(i, sgn*rnd(5.7,9.6), 0);
+      const lat = sgn*rnd(5.7,9.6);
+      if(inRiver(t, lat, 1) || inTrail(t, lat, 2)) continue;
+      const p = roadPoint(i, lat, 0);
       o.position.copy(p);
       o.rotation.set(0, rnd(0,TAU), 0);
       o.scale.set(rnd(0.8,1.6), rnd(0.7,1.5), rnd(0.8,1.6));
@@ -817,7 +854,9 @@ const treeG = (()=>{
     if(inZone(t,'water')) continue;
     for(const sgn of [-1,1]){
       if(Math.random()>0.38) continue;
-      const p = roadPoint(i, sgn*rnd(26,120), 0);
+      const lat = sgn*rnd(26,120);
+      if(inRiver(t, lat, 2) || inTrail(t, lat, 2)) continue;
+      const p = roadPoint(i, lat, 0);
       o.position.copy(p);
       o.rotation.set(0, rnd(0,TAU), 0);
       o.scale.setScalar(rnd(0.75,1.5));
@@ -869,6 +908,7 @@ function scatterHouses(){
     for(const sgn of [-1,1]){
       if(Math.random()>0.42) continue;
       const lat = sgn*rnd(16,44);
+      if(inRiver(t, lat, 2) || inTrail(t, lat, 2)) continue;
       const p = roadPoint(i, lat, 0);
       o.position.copy(p);
       o.rotation.set(0, headingAt(i) + (sgn<0?Math.PI/2:-Math.PI/2) + rnd(-0.3,0.3), 0);
@@ -902,6 +942,19 @@ function signTexture(text, sub, bg, fg){
     }
   });
 }
+const potPlantG = (()=>{
+  const parts=[];
+  parts.push(paint(Cy(0.32,0.24,0.5,8).translate(0,0.25,0), 0xb45a32, 0.1));
+  parts.push(paint(Cy(0.36,0.36,0.08,8).translate(0,0.5,0), 0xc46a3c, 0.08));
+  const bush = new THREE.IcosahedronGeometry(0.42,1); bush.translate(0,0.86,0);
+  parts.push(paint(bush, 0x2f7030, 0.25));
+  for(let k=0;k<5;k++){
+    const a = k/5*TAU + 0.3;
+    const fl = new THREE.SphereGeometry(0.11,6,5); fl.translate(Math.cos(a)*0.3, 0.95+rnd(-0.1,0.16), Math.sin(a)*0.3);
+    parts.push(paint(fl, k%2?0xe23f7a:0xf2c63a, 0.1));
+  }
+  return mergeAll(parts);
+})();
 function makeShop(i, lat, text, sub, bg, fg, accent){
   const grp = new THREE.Group();
   const body = new THREE.Mesh(mergeAll([
@@ -921,6 +974,14 @@ function makeShop(i, lat, text, sub, bg, fg, accent){
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(5.6,1.75), signMat);
   sign.position.set(0, 2.62, 3.36);
   grp.add(sign);
+  // potted plants at both sides of the shop front
+  for(const px of [-2.85, 2.85]){
+    const pot = new THREE.Mesh(potPlantG, MAT);
+    pot.position.set(px, 0, 3.72);
+    pot.rotation.y = rnd(0,TAU);
+    pot.castShadow = true;
+    grp.add(pot);
+  }
   const p = roadPoint(i, lat, 0);
   grp.position.copy(p);
   const sv = sideVec(((i%S)+S)%S), sg = Math.sign(lat);
@@ -1007,6 +1068,8 @@ stopNames.forEach((s,k)=>{
   for(let i=0;i<S;i++){
     const t = i/S;
     if(inZone(t,'hills') || (inZone(t,'water') && i%3===0) || (inZone(t,'paddy') && i%4===0)){
+      const tl = trailLatAt(t);
+      if(tl !== null && tl < 15) continue;   // gap in the rail where the mud track turns off
       rail(i, -5.35); rail(i, 5.35);
     }
   }
@@ -1139,6 +1202,57 @@ const boatSpots = [];
   scene.add(m);
 }
 
+/* ============================ river along the paddy road ============================ */
+const texRiver = texWater.clone();
+texRiver.needsUpdate = true;
+texRiver.repeat.set(1,1);
+{
+  const HW = RIVER.half;
+  const wPos=[], wUv=[], wIdx=[], bPos=[], bCol=[], bIdx=[];
+  const c1 = new THREE.Color(0x6e5a3c), c2 = new THREE.Color(0x3f6a2c);
+  let n=0, dist=0, prev=null;
+  const i0 = Math.ceil(RIVER.t0*S), i1 = Math.floor(RIVER.t1*S);
+  for(let i=i0; i<=i1; i+=2){
+    const t=i/S, latC=riverLatAt(t);
+    const p=pts[i], s=sideVec(i);
+    const cx=p.x+s.x*latC, cz=p.z+s.z*latC;
+    if(prev) dist += Math.hypot(cx-prev.x, cz-prev.z);
+    prev={x:cx,z:cz};
+    for(const f of [-1,0,1]){
+      const lat = latC + f*HW;
+      wPos.push(p.x+s.x*lat, 0.045, p.z+s.z*lat);
+      wUv.push(f*0.5+0.5, dist/16);
+    }
+    // grassy / muddy banks either side
+    bPos.push(p.x+s.x*(latC-HW-4), 0.03, p.z+s.z*(latC-HW-4));
+    bPos.push(p.x+s.x*(latC-HW+0.1), 0.02, p.z+s.z*(latC-HW+0.1));
+    bPos.push(p.x+s.x*(latC+HW-0.1), 0.02, p.z+s.z*(latC+HW-0.1));
+    bPos.push(p.x+s.x*(latC+HW+4), 0.03, p.z+s.z*(latC+HW+4));
+    bCol.push(c2.r,c2.g,c2.b, c1.r,c1.g,c1.b, c1.r,c1.g,c1.b, c2.r,c2.g,c2.b);
+    n++;
+  }
+  for(let r=0;r<n-1;r++){
+    const a=r*3, b=(r+1)*3;
+    for(let c=0;c<2;c++) wIdx.push(a+c, a+c+1, b+c, a+c+1, b+c+1, b+c);
+    const ba=r*4, bb=(r+1)*4;
+    for(let c=0;c<3;c++) bIdx.push(ba+c, ba+c+1, bb+c, ba+c+1, bb+c+1, bb+c);
+  }
+  const wg = new THREE.BufferGeometry();
+  wg.setAttribute('position', new THREE.Float32BufferAttribute(wPos,3));
+  wg.setAttribute('uv', new THREE.Float32BufferAttribute(wUv,2));
+  wg.setIndex(wIdx); wg.computeVertexNormals();
+  const wm = new THREE.Mesh(wg, new THREE.MeshPhongMaterial({
+    map: texRiver, color: 0xa8cfc6, shininess: 95, specular: 0x9fc4d0, side: THREE.DoubleSide }));
+  scene.add(wm);
+  const bg = new THREE.BufferGeometry();
+  bg.setAttribute('position', new THREE.Float32BufferAttribute(bPos,3));
+  bg.setAttribute('color', new THREE.Float32BufferAttribute(bCol,3));
+  bg.setIndex(bIdx); bg.computeVertexNormals();
+  const bm = new THREE.Mesh(bg, new THREE.MeshLambertMaterial({vertexColors:true, side:THREE.DoubleSide}));
+  bm.receiveShadow = true;
+  scene.add(bm);
+}
+
 /* ============================ people ============================ */
 function personGeo(shirt, lower, skin){
   const parts=[];
@@ -1157,6 +1271,36 @@ function personGeo(shirt, lower, skin){
   return mergeAll(parts);
 }
 const walkers = [];
+
+/* ============================ river boats with boatmen ============================ */
+const RIVERBOATS = [];
+{
+  const boatman = personGeo(0xf0ead4, 0xf0ead4, 0x7d5638);   // cream shirt and mundu
+  const spots = [0.795,0.812,0.830,0.848,0.868,0.888,0.905,0.925,0.945,0.965];
+  spots.forEach((tt,k)=>{
+    const g = new THREE.Group();
+    const hull = new THREE.Mesh(smallBoatG, MAT);
+    hull.castShadow = true;
+    g.add(hull);
+    if(k%2===0){
+      const man = new THREE.Mesh(boatman, MAT);
+      man.position.set(0, 0.22, -0.5);
+      man.rotation.y = Math.PI;
+      man.scale.setScalar(0.92);
+      man.castShadow = true;
+      g.add(man);
+    }
+    scene.add(g);
+    RIVERBOATS.push({ g, t: tt, lat: rnd(-2.4,2.4), spd: rnd(0.0007,0.0016)*(k%3===0?-1:1), ph: rnd(0,TAU) });
+  });
+  // one kettuvallam houseboat on the river
+  const hb = new THREE.Group();
+  const hm = new THREE.Mesh(houseboat(11), MAT);
+  hm.castShadow = true; hb.add(hm);
+  hb.scale.setScalar(0.82);
+  scene.add(hb);
+  RIVERBOATS.push({ g: hb, t: 0.86, lat: 0.5, spd: 0.0005, ph: 1.7 });
+}
 {
   const variants = [
     personGeo(0xe8eef0, 0x2b3a44, 0x8d6a4a),
@@ -1290,6 +1434,325 @@ const ducks = [];
   texPaddy.repeat.set(6,6);
   m.receiveShadow = true;
   scene.add(m);
+}
+
+/* ============================ off-road mud trail ============================ */
+const texMud = canvasTex(256,256,(g,w,h)=>{
+  g.fillStyle='#5a4027'; g.fillRect(0,0,w,h);
+  for(let i=0;i<2600;i++){
+    const a=rnd(.08,.4);
+    g.fillStyle = Math.random()<.5 ? `rgba(62,42,22,${a})` : `rgba(120,90,54,${a})`;
+    g.beginPath(); g.arc(rnd(0,w),rnd(0,h),rnd(1,5),0,TAU); g.fill();
+  }
+  // wet tyre ruts
+  for(const x of [w*0.30, w*0.70]){
+    g.fillStyle='rgba(36,24,12,.6)'; g.fillRect(x-15,0,30,h);
+    g.fillStyle='rgba(96,72,42,.4)'; g.fillRect(x-9,0,18,h);
+  }
+  // small stones
+  for(let i=0;i<110;i++){
+    g.fillStyle=`rgba(${rndi(120,160)},${rndi(105,140)},${rndi(90,115)},.6)`;
+    g.beginPath(); g.ellipse(rnd(0,w),rnd(0,h),rnd(2,6),rnd(1.5,4),rnd(0,3),0,TAU); g.fill();
+  }
+}, true);
+{
+  const HW = TRAIL.half, pos=[], uv=[], idx=[], col=[];
+  const cIn = new THREE.Color(0xffffff), cEdge = new THREE.Color(0xa89878);
+  const i0 = Math.ceil(TRAIL.t0*S), i1 = Math.floor(TRAIL.t1*S);
+  let n=0, dist=0, prev=null;
+  for(let i=i0; i<=i1; i+=2){
+    const t=i/S, latC=trailLatAt(t);
+    const p=pts[i], s=sideVec(i);
+    const cx=p.x+s.x*latC, cz=p.z+s.z*latC;
+    if(prev) dist += Math.hypot(cx-prev.x, cz-prev.z);
+    prev={x:cx,z:cz};
+    for(const f of [-1,-0.5,0,0.5,1]){
+      const lat = latC + f*HW;
+      pos.push(p.x+s.x*lat, 0.06 + (1-Math.abs(f))*0.035, p.z+s.z*lat);
+      uv.push(f*0.5+0.5, dist/9);
+      const c = Math.abs(f)===1 ? cEdge : cIn;
+      col.push(c.r, c.g, c.b);
+    }
+    n++;
+  }
+  for(let r=0;r<n-1;r++){
+    const a=r*5, b=(r+1)*5;
+    for(let c=0;c<4;c++) idx.push(a+c, a+c+1, b+c, a+c+1, b+c+1, b+c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv,2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col,3));
+  g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({map:texMud, vertexColors:true, side:THREE.DoubleSide}));
+  m.receiveShadow = true;
+  scene.add(m);
+}
+// muddy puddles on the trail
+{
+  const geos=[];
+  for(const u of [0.10,0.18,0.27,0.35,0.47,0.56,0.65,0.74,0.84]){
+    const t = TRAIL.t0 + u*(TRAIL.t1-TRAIL.t0);
+    const i = idxOf(t), latC = trailLatAt(t) + rnd(-1.5,1.5);
+    const p = pts[i], s = sideVec(i);
+    const g = new THREE.CircleGeometry(1, 14);
+    g.rotateX(-Math.PI/2);
+    g.scale(rnd(1.3,2.4), 1, rnd(0.8,1.5));
+    g.rotateY(rnd(0,TAU));
+    g.translate(p.x + s.x*latC, 0.105, p.z + s.z*latC);
+    geos.push(g);
+  }
+  const m = new THREE.Mesh(mergeAll(geos), new THREE.MeshPhongMaterial({
+    color:0x5e5a48, specular:0xcfe2ea, shininess:130, transparent:true, opacity:0.8 }));
+  m.receiveShadow = true;
+  scene.add(m);
+}
+signPost(idxOf(0.7975), 8.3, 'ചെളി വഴി', 'OFF-ROAD MUD TRACK', '#7a3b12', '#ffe9a2', 4.6, 1.25);
+
+// mud spray from the wheels when the bus is on the trail
+const MUD_N = 120;
+const mudPos = new Float32Array(MUD_N*3);
+const mudParts = [];
+for(let k=0;k<MUD_N;k++){ mudParts.push({x:0,y:-99,z:0,vx:0,vy:0,vz:0,life:0}); mudPos[k*3+1] = -99; }
+const mudGeo = new THREE.BufferGeometry();
+mudGeo.setAttribute('position', new THREE.BufferAttribute(mudPos,3));
+const mudPts = new THREE.Points(mudGeo, new THREE.PointsMaterial({
+  color:0x7a5530, size:0.55, sizeAttenuation:true, transparent:true, opacity:0.92, depthWrite:false }));
+mudPts.frustumCulled = false;
+scene.add(mudPts);
+let mudAcc = 0, mudNext = 0;
+const _mudV = new THREE.Vector3();
+function updateMud(dt){
+  const lat = lateralOf(bus.position);
+  const spd = Math.abs(speed), t = (roadIdx % S)/S;
+  if(onTrail(t, lat) && spd > 1.0){
+    mudAcc += Math.min(1, spd/14) * dt * 70;
+    while(mudAcc >= 1){
+      mudAcc -= 1;
+      const p = mudParts[mudNext]; mudNext = (mudNext+1) % MUD_N;
+      _mudV.set(mudNext%2 ? 1.0 : -1.0, 0.25, 2.7);
+      bus.localToWorld(_mudV);
+      p.x = _mudV.x + rnd(-0.25,0.25); p.y = _mudV.y + rnd(0,0.2); p.z = _mudV.z + rnd(-0.25,0.25);
+      const back = Math.min(1, spd/12);
+      p.vx = Math.sin(heading)*rnd(1.2,3.4)*back + rnd(-1,1);
+      p.vy = rnd(1.8,3.6);
+      p.vz = Math.cos(heading)*rnd(1.2,3.4)*back + rnd(-1,1);
+      p.life = rnd(0.45,0.9);
+    }
+  }
+  for(let k=0;k<MUD_N;k++){
+    const p = mudParts[k];
+    if(p.life > 0){
+      p.life -= dt;
+      p.vy -= 9.8*dt;
+      p.x += p.vx*dt; p.y += p.vy*dt; p.z += p.vz*dt;
+      if(p.y < 0.05){ p.y = 0.05; p.vy = 0; p.vx *= 0.6; p.vz *= 0.6; }
+      if(p.life <= 0) p.y = -99;
+    }
+    mudPos[k*3] = p.x; mudPos[k*3+1] = p.y; mudPos[k*3+2] = p.z;
+  }
+  mudGeo.attributes.position.needsUpdate = true;
+}
+
+/* ============================ town plants & flower gardens ============================ */
+function flowerShrubGeo(fc){
+  const parts=[];
+  parts.push(paint(new THREE.IcosahedronGeometry(0.8,1).scale(1,0.78,1).translate(0,0.55,0), 0x2f6b2c, 0.25));
+  parts.push(paint(new THREE.IcosahedronGeometry(0.6,1).translate(0.62,0.5,0.15), 0x3a7a30, 0.25));
+  parts.push(paint(new THREE.IcosahedronGeometry(0.55,1).translate(-0.55,0.45,-0.2), 0x34702d, 0.25));
+  for(let k=0;k<12;k++){
+    const a=rnd(0,TAU), d=rnd(0.25,0.95), y=rnd(0.55,1.05);
+    const f=new THREE.SphereGeometry(rnd(0.1,0.17),6,5); f.translate(Math.cos(a)*d, y, Math.sin(a)*d);
+    parts.push(paint(f, fc, 0.12));
+  }
+  return mergeAll(parts);
+}
+const shrubPink = flowerShrubGeo(0xe0447f), shrubOrange = flowerShrubGeo(0xf07a22), shrubYellow = flowerShrubGeo(0xf3d64a);
+{
+  const lists = [[shrubPink,[]],[shrubOrange,[]],[shrubYellow,[]]];
+  const o = new THREE.Object3D();
+  for(let i=idxOf(0.008); i<idxOf(0.272); i+=4){
+    for(const sgn of [-1,1]){
+      const r = Math.random();
+      if(r > 0.72) continue;
+      // flower beds near the road edge, plus garden plants in the yards
+      const lat = r < 0.46 ? sgn*rnd(6.3, 8.6) : sgn*rnd(15.5, 22);
+      const p = roadPoint(i, lat, 0.02);
+      o.position.copy(p);
+      o.rotation.set(0, rnd(0,TAU), 0);
+      o.scale.setScalar(rnd(0.75,1.35));
+      o.updateMatrix();
+      lists[Math.floor(Math.random()*3)][1].push(o.matrix.clone());
+    }
+  }
+  for(const [geo, mats] of lists){
+    if(!mats.length) continue;
+    const m = new THREE.InstancedMesh(geo, MAT, mats.length);
+    mats.forEach((mm,k)=>m.setMatrixAt(k,mm));
+    m.castShadow = true; m.receiveShadow = true;
+    scene.add(m);
+  }
+}
+
+/* ============================ more trees: big canopy, gulmohar, bamboo ============================ */
+const bigTreeG = (()=>{
+  const parts=[];
+  parts.push(paint(Cy(0.26,0.46,5.2,7).translate(0,2.6,0), 0x5f4a34, 0.22));
+  const b1 = Cy(0.12,0.2,2.4,5); b1.rotateZ(0.6); b1.translate(0.95,5.0,0.2); parts.push(paint(b1,0x5f4a34,0.2));
+  const b2 = Cy(0.12,0.2,2.2,5); b2.rotateZ(-0.65); b2.translate(-0.95,5.1,-0.2); parts.push(paint(b2,0x5f4a34,0.2));
+  const blobs = [[0,7.4,0,3.2,1],[2.3,6.6,0.5,2.2,0],[-2.4,6.7,-0.4,2.3,0],[0.4,8.7,-0.6,2.0,0],[-0.8,6.4,2.0,1.9,0],[0.9,6.6,-2.1,1.8,0]];
+  for(const b of blobs){
+    const g = new THREE.IcosahedronGeometry(b[3], b[4]);
+    g.scale(1,0.72,1);
+    g.translate(b[0],b[1],b[2]);
+    parts.push(paint(g, 0x2c6a2f, 0.3));
+  }
+  return mergeAll(parts);
+})();
+const gulmoharG = (()=>{
+  const parts=[];
+  parts.push(paint(Cy(0.2,0.34,3.6,6).translate(0,1.8,0), 0x5c4632, 0.2));
+  const blobs = [[0,4.6,0,2.4,0],[1.7,4.2,0.5,1.7,0],[-1.6,4.3,-0.4,1.7,0],[0.2,5.6,0.2,1.6,0]];
+  blobs.forEach((b,k)=>{
+    const g = new THREE.IcosahedronGeometry(b[3], b[4]);
+    g.scale(1.15, 0.8, 1.15);
+    g.translate(b[0],b[1],b[2]);
+    parts.push(paint(g, k===0 || k===3 ? 0xe15a1f : 0x3f7a2c, 0.3));
+  });
+  return mergeAll(parts);
+})();
+const bambooG = (()=>{
+  const parts=[];
+  for(let k=0;k<7;k++){
+    const h = rnd(6.5,10.5), a = k/7*TAU + rnd(-0.3,0.3), d = rnd(0.2,1.1);
+    const bx = Math.cos(a)*d, bz = Math.sin(a)*d;
+    const g = new THREE.CylinderGeometry(0.055,0.085,h,5);
+    g.translate(bx, h/2, bz);
+    parts.push(paint(g, k%2?0x7f9c3e:0x93ad4c, 0.18));
+    for(let j=0;j<3;j++){
+      const l = new THREE.IcosahedronGeometry(rnd(0.5,0.85),0);
+      l.scale(1,0.55,1);
+      l.translate(bx*1.4+rnd(-0.5,0.5), h-rnd(0.3,2.0), bz*1.4+rnd(-0.5,0.5));
+      parts.push(paint(l, j%2?0x4e8f34:0x63a03f, 0.25));
+    }
+  }
+  return mergeAll(parts);
+})();
+const egretG = (()=>{
+  const parts=[];
+  const body = new THREE.SphereGeometry(0.22,7,5); body.scale(1.0,0.9,1.6); body.translate(0,0.52,0);
+  parts.push(paint(body, 0xf4f2e8, 0.05));
+  parts.push(paint(Cy(0.035,0.05,0.42,5).translate(0,0.86,0.18), 0xf4f2e8));
+  const head = new THREE.SphereGeometry(0.085,6,5); head.translate(0,1.10,0.22);
+  parts.push(paint(head, 0xf6f4ec));
+  parts.push(paint(Cy(0.012,0.012,0.5,4).translate(0,0.26,0.05), 0x2a2a26));
+  parts.push(paint(Cy(0.012,0.012,0.5,4).translate(0.04,0.26,-0.04), 0x2a2a26));
+  return mergeAll(parts);
+})();
+{
+  const o = new THREE.Object3D();
+  const vegY = (i, lat, z)=>{
+    const p = roadPoint(i, lat, 0);
+    if(z==='paddy' || z==='water') p.y = 0;
+    return p;
+  };
+  // big canopy trees line every stretch of road
+  {
+    const list=[];
+    for(let i=0;i<S;i+=4){
+      const t=i/S, z=zoneOf(t);
+      const m = ((i - idxOf(0.02)) % 34 + 34) % 34;
+      const shopBand = z==='town' && m >= 11 && m <= 29;
+      for(const sgn of [-1,1]){
+        if(Math.random()>0.74) continue;
+        let lat;
+        if(z==='town'){
+          if(shopBand) lat = sgn*rnd(46, 105);
+          else lat = Math.random()<0.65 ? sgn*rnd(11.8, 13.6) : sgn*rnd(46, 105);
+        }else if(z==='hills'){
+          lat = Math.random()<0.72 ? sgn*rnd(11.8, 30) : sgn*rnd(46, 100);
+        }else{
+          lat = Math.random()<0.74 ? sgn*rnd(11.8, 27) : sgn*rnd(46, 110);
+        }
+        if(inRiver(t, lat, 2) || inTrail(t, lat, 2)) continue;
+        o.position.copy(vegY(i, lat, z));
+        o.rotation.set(0, rnd(0,TAU), 0);
+        o.scale.setScalar(rnd(0.75, 1.3));
+        o.updateMatrix(); list.push(o.matrix.clone());
+      }
+    }
+    const mesh = new THREE.InstancedMesh(bigTreeG, MAT, list.length);
+    list.forEach((mm,k)=>mesh.setMatrixAt(k,mm));
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
+  // gulmohar (orange flower) trees in the towns and villages
+  {
+    const list=[];
+    for(let i=0;i<S;i+=9){
+      const t=i/S, z=zoneOf(t);
+      if(z==='hills') continue;
+      const m = ((i - idxOf(0.02)) % 34 + 34) % 34;
+      if(z==='town' && m >= 12 && m <= 28) continue;
+      for(const sgn of [-1,1]){
+        if(Math.random()>0.55) continue;
+        let lat = sgn*rnd(12.2, 21);
+        if(z==='town') lat = sgn*rnd(11.8, 13.4);
+        if(inRiver(t, lat, 2) || inTrail(t, lat, 2)) continue;
+        o.position.copy(vegY(i, lat, z));
+        o.rotation.set(0, rnd(0,TAU), 0);
+        o.scale.setScalar(rnd(0.85, 1.3));
+        o.updateMatrix(); list.push(o.matrix.clone());
+      }
+    }
+    const mesh = new THREE.InstancedMesh(gulmoharG, MAT, list.length);
+    list.forEach((mm,k)=>mesh.setMatrixAt(k,mm));
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
+  // bamboo clumps in the forest and along the river
+  {
+    const list=[];
+    for(let i=0;i<S;i+=7){
+      const t=i/S, z=zoneOf(t);
+      if(z==='town') continue;
+      for(const sgn of [-1,1]){
+        if(Math.random()>0.42) continue;
+        let lat = sgn*rnd(13, 26);
+        if(inRiver(t, lat, 1) || inTrail(t, lat, 1)) lat = sgn*rnd(46, 70);
+        if(inRiver(t, lat, 1) || inTrail(t, lat, 1)) continue;
+        o.position.copy(vegY(i, lat, z));
+        o.rotation.set(0, rnd(0,TAU), 0);
+        o.scale.setScalar(rnd(0.8, 1.25));
+        o.updateMatrix(); list.push(o.matrix.clone());
+      }
+    }
+    const mesh = new THREE.InstancedMesh(bambooG, MAT, list.length);
+    list.forEach((mm,k)=>mesh.setMatrixAt(k,mm));
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
+  // egrets standing in the paddy fields and on the river bank
+  {
+    const list=[];
+    for(let k=0;k<48;k++){
+      const t = rnd(RIVER.t0+0.01, RIVER.t1-0.01);
+      const latC = riverLatAt(t);
+      let lat;
+      if(k%3===0) lat = latC + (Math.random()<0.5?-1:1)*(RIVER.half + rnd(0.6,2.2));
+      else lat = latC - rnd(6, 26);
+      if(inRiver(t, lat, 0.5)) continue;
+      const i = idxOf(t), p = pts[i], s = sideVec(i);
+      o.position.set(p.x+s.x*lat, 0.02, p.z+s.z*lat);
+      o.rotation.set(0, rnd(0,TAU), 0);
+      o.scale.setScalar(rnd(0.9, 1.25));
+      o.updateMatrix(); list.push(o.matrix.clone());
+    }
+    const mesh = new THREE.InstancedMesh(egretG, MAT, list.length);
+    list.forEach((mm,k)=>mesh.setMatrixAt(k,mm));
+    mesh.castShadow = true;
+    scene.add(mesh);
+  }
 }
 
 /* ============================ districts, landmarks & roadside life ============================ */
@@ -1439,7 +1902,7 @@ tollPlaza(idxOf(0.868));
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(760,520),
     new THREE.MeshPhongMaterial({map:texWater, color:0x9ec9c9, shininess:105, specular:0xa8cfd8}));
   sea.rotation.x = -Math.PI/2;
-  sea.position.set(0, 0.05, 190);
+  sea.position.set(0, 0.05, -400);   // keep the sea beyond the beach, not over the road
   grp.add(sea);
   const sand = new THREE.Mesh(paint(new THREE.PlaneGeometry(700,120), 0xe6d9b4, 0.05), MAT);
   sand.rotation.x = -Math.PI/2;
@@ -1647,7 +2110,7 @@ function flatBlock(i, lat, floors, hex){
   scene.add(m);
 }
 const flatTints = [0xe9dfcb, 0xe4e8de, 0xded2bd, 0xeee6d6];
-for(const [t,lat,fl] of [[0.012,26,5],[0.026,-30,6],[0.052,30,4],[0.158,34,5],[0.205,-36,4],[0.706,30,6],[0.716,-26,5],[0.83,32,4]]){
+for(const [t,lat,fl] of [[0.012,26,5],[0.026,-30,6],[0.052,30,4],[0.158,34,5],[0.205,-36,4],[0.706,30,6],[0.716,-26,5],[0.835,64,4]]){
   flatBlock(idxOf(t), lat, fl, pick(flatTints));
 }
 
@@ -2415,6 +2878,16 @@ function updateDrive(dt){
       bus.position.z -= fz*speed*dt*0.6;
     }
   }
+  // the river is deep: slow down and push back at the bank
+  if(inRiver(roadIdx/S, lat, -1)){
+    speed *= (1-2.0*dt);
+    bus.position.x -= fx*speed*dt*0.5;
+    bus.position.z -= fz*speed*dt*0.5;
+  }
+  // extra slip on the muddy trail
+  if(onTrail(roadIdx/S, lat) && Math.abs(speed) > 1){
+    speed *= (1-0.22*dt);
+  }
 
   // body lean & bump
   const t = performance.now()*0.001;
@@ -2511,8 +2984,21 @@ function animateWorld(dt, t){
     d.rotation.y = -u.a;
     d.position.y += Math.sin(t*2+u.ph)*0.012;
   }
+  // river boats drift along the river
+  for(const b of RIVERBOATS){
+    b.t += b.spd*dt;
+    if(b.t > RIVER.t1-0.006) b.t = RIVER.t0+0.006;
+    if(b.t < RIVER.t0+0.006) b.t = RIVER.t1-0.006;
+    const idx = idxOf(b.t);
+    const latC = riverLatAt(b.t);
+    const p = roadPoint(idx, latC + b.lat + Math.sin(t*0.5+b.ph)*0.5, 0);
+    b.g.position.set(p.x, 0.035 + Math.sin(t*2.1+b.ph)*0.035, p.z);
+    b.g.rotation.y = headingAt(idx) + (b.spd<0?Math.PI:0) + Math.sin(t*0.6+b.ph)*0.05;
+  }
   texWater.offset.x = (t*0.004)%1;
   texWater.offset.y = Math.sin(t*0.06)*0.01;
+  texRiver.offset.x = (t*0.012)%1;
+  texRiver.offset.y = Math.sin(t*0.08)*0.015;
 }
 
 /* ============================ rain ============================ */
@@ -3125,6 +3611,7 @@ function frame(){
   const t = clock.elapsedTime;
 
   updateDrive(dt);
+  updateMud(dt);
   updateCamera(dt);
   animateWorld(dt, t);
   updateRain(dt);
