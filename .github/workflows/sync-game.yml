@@ -1,0 +1,21 @@
+name: sync-game
+on:
+  push:
+    paths:
+      - '.sync-trigger'
+  workflow_dispatch:
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch game
+        run: |
+          curl -fsSL https://kerala-bus-drive-as5rpz.freebuff.site/ -o index.html
+          git config user.name "sync-bot"
+          git config user.email "sync-bot@users.noreply.github.com"
+          git add index.html
+          git diff --cached --quiet || git commit -m "Sync game from production site"
+          git push
